@@ -66,6 +66,29 @@
   (let ([code (compile-utf "a")] [subject (bytevector #xff #x61)])
     (check-raises pcre2-error? (pcre2-match code subject 0 2 0))))
 
+(test "unchecked, a subject or offset inside a UTF-8 character is refused"
+  (let ([code (compile-utf ".")] [subject (string->utf8 "aé日本x")])
+    (for-each
+      (lambda (start end offset)
+        (check-raises assertion-violation?
+          (pcre2-match code subject start end offset (pcre2-match-options no-utf-check))))
+      '(2 0 0 1)
+      '(9 2 9 9)
+      '(2 0 2 4))
+    (check-equal? '(1 3)
+      (found-span (pcre2-match code subject 1 9 1 (pcre2-match-options no-utf-check))))
+    (check-raises pcre2-error? (pcre2-match code subject 0 9 2))))
+
+(test "a scan that steps one byte past an empty match inside a character is refused"
+  (let ([code (compile-utf "x*")] [subject (string->utf8 "é")])
+    (check-equal? '(0 0) (found-span (pcre2-match code subject 0 2 0 (pcre2-match-options no-utf-check))))
+    (check-raises assertion-violation? (pcre2-match code subject 0 2 1 (pcre2-match-options no-utf-check)))))
+
+(test "a pattern can turn UTF on itself, and its offsets are checked as a UTF code's"
+  (check-equal? '(0 2) (found-span (first-match (pcre2-compile "(*UTF)^.$") "é")))
+  (check-raises assertion-violation?
+    (pcre2-match (pcre2-compile "(*UTF).") (string->utf8 "é") 0 2 1 (pcre2-match-options no-utf-check))))
+
 (test "codes the collector frees leave the others working"
   (let ([kept (compile-utf "k(e)pt")])
     (do ([i 0 (fx+ i 1)]) ((fx= i 20000))

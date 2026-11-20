@@ -16,13 +16,6 @@
           (wait))))
     results))
 
-(define (repeated-bytes text count)
-  (let* ([unit (string->utf8 text)] [n (bytevector-length unit)] [out (make-bytevector (* n count))])
-    (do ([i 0 (fx+ i 1)]) ((fx= i count) out)
-      (bytevector-copy! unit 0 out (fx* i n) n))))
-
-;; The subject is moved by collections other threads run while PCRE2 reads
-;; it, unless it is held in place.
 (test "matches on many threads, collecting all the while, agree with one"
   (let* ([code (compile-utf "[a-z]+-[a-z]+")]
          [subject (repeated-bytes "vector-ref (car x) café 日本 foo-bar\n" 2000)]
@@ -65,5 +58,43 @@
         (loop)))
     (check (> (unbox collections) 5))
     (check-equal? '(#t) (list (< (unbox longest) 100)))))
+
+(test "a code stays alive through a long match while another thread frees codes"
+  (let* ([subject (repeated-bytes "日本語の文字列を検索して表示する画面。" 400000)]
+         [result (box 'running)])
+    (fork-thread
+      (lambda ()
+        (set-box! result (pcre2-match (compile-utf "\\b\\w+-\\w+\\b") subject 0 (bytevector-length subject) 0))))
+    (let loop ()
+      (when (eq? (unbox result) 'running)
+        (pcre2-compile "drained")
+        (collect-rendezvous)
+        (loop)))
+    (check-equal? #f (unbox result))))
+
+;; A handler that escapes during a compile could leave the lock on the codes
+;; to free held, and every compile on another thread would then wait.
+(test "compiles that interrupts escape from leave compiles on other threads working"
+  (let ([escapes 0])
+    (parameterize ([timer-interrupt-handler (lambda () (raise 'tick))])
+      (do ([i 0 (fx+ i 1)]) ((fx= i 20000))
+        (guard (c [(eq? c 'tick) (set! escapes (fx+ escapes 1))])
+          (set-timer (fx+ 1 (fxmodulo i 97)))
+          (pcre2-compile (format "x~ay" i))
+          (set-timer 0))
+        (when (fx= (fxmodulo i 2000) 0) (collect))))
+    (check (> escapes 0))
+    (let ([m (make-mutex)] [done (make-condition)] [compiled (box #f)])
+      (fork-thread
+        (lambda ()
+          (collect-rendezvous)
+          (let ([code (pcre2-compile "other")])
+            (with-mutex m
+              (set-box! compiled (pcre2-code? code))
+              (condition-signal done)))))
+      (with-mutex m
+        (unless (unbox compiled)
+          (condition-wait done m (make-time 'time-duration 0 10))))
+      (check-equal? #t (unbox compiled)))))
 
 (test-exit)

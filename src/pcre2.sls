@@ -1,16 +1,13 @@
 (library (pcre2)
   (export
-    ;; Compiling
-    pcre2-compile pcre2-option pcre2-options
+    pcre2-compile pcre2-option pcre2-options pcre2-jit-mode pcre2-jit-modes
     pcre2-code? pcre2-code-pattern pcre2-code-group-count pcre2-code-max-lookbehind
-    pcre2-jit! pcre2-jit-mode pcre2-jit-modes
+    pcre2-code-jit-modes
 
-    ;; Matching
     pcre2-match pcre2-match-option pcre2-match-options
     pcre2-found? pcre2-found-start pcre2-found-end pcre2-found-group
     pcre2-partial? pcre2-partial-start pcre2-partial-end
 
-    ;; Errors
     &pcre2-error pcre2-error? pcre2-error-code pcre2-error-offset pcre2-limit-error?)
   (import (chezscheme))
 
@@ -31,8 +28,10 @@
   (define PCRE2_ANCHORED #x80000000)
   (define PCRE2_NO_UTF_CHECK #x40000000)
   (define PCRE2_PARTIAL_HARD #x00000020)
+  (define PCRE2_NO_JIT #x00002000)
   (define PCRE2_JIT_COMPLETE #x1)
   (define PCRE2_JIT_PARTIAL_HARD #x4)
+  (define PCRE2_INFO_ALLOPTIONS 0)
   (define PCRE2_INFO_CAPTURECOUNT 4)
   (define PCRE2_INFO_MAXLOOKBEHIND 15)
   (define PCRE2_ERROR_NOMATCH -1)
@@ -41,8 +40,7 @@
   (define PCRE2_ERROR_MATCHLIMIT -47)
   (define PCRE2_ERROR_DEPTHLIMIT -53)
   (define PCRE2_ERROR_HEAPLIMIT -63)
-  (define limit-codes
-    (list PCRE2_ERROR_JIT_STACKLIMIT PCRE2_ERROR_MATCHLIMIT PCRE2_ERROR_DEPTHLIMIT PCRE2_ERROR_HEAPLIMIT))
+  (define limit-codes (list PCRE2_ERROR_MATCHLIMIT PCRE2_ERROR_DEPTHLIMIT PCRE2_ERROR_HEAPLIMIT))
 
   (define %compile
     (foreign-procedure "pcre2_compile_8" (u8* size_t unsigned-32 u8* u8* uptr) uptr))
@@ -56,10 +54,11 @@
   ;; Copying the offsets out whole costs a fifth of reading each with foreign-ref.
   (define %copy-from (foreign-procedure "memcpy" (u8* uptr size_t) uptr))
   ;; Collect-safe, so that other threads can collect during a long match.
+  ;; pcre2_match runs JIT code when the code was compiled for the call's mode,
+  ;; and checks the subject's UTF-8 unless told not to; pcre2_jit_match does
+  ;; neither check.
   (define %match
     (foreign-procedure __collect_safe "pcre2_match_8" (uptr uptr size_t size_t unsigned-32 uptr uptr) int))
-  (define %jit-match
-    (foreign-procedure __collect_safe "pcre2_jit_match_8" (uptr uptr size_t size_t unsigned-32 uptr uptr) int))
 
   (define-condition-type &pcre2-error &error make-pcre2-error pcre2-error?
     (code pcre2-error-code)
@@ -83,20 +82,25 @@
         (make-irritants-condition (list irritant)))))
 
   (define-record-type pcre2-code (nongenerative) (sealed #t)
-    (fields pattern address utf? group-count max-lookbehind (mutable jit-modes)))
+    (fields pattern address utf? group-count max-lookbehind jit-modes))
 
   ;; PCRE2's code is freed only when its record is unreachable, so each call
   ;; that hands PCRE2 the code keeps the record alive until PCRE2 returns.
   (define unreachable-codes (make-guardian))
   (define unreachable-codes-mutex (make-mutex))
 
+  ;; An interrupt handler that escaped while the mutex was held would leave it
+  ;; held, so interrupts are off; a thread already draining is left to it,
+  ;; since waiting with interrupts off would hold up collections.
   (define (free-unreachable-codes!)
-    (with-mutex unreachable-codes-mutex
-      (let loop ()
-        (let ([code (unreachable-codes)])
-          (when code
-            (%code-free (pcre2-code-address code))
-            (loop))))))
+    (with-interrupts-disabled
+      (when (mutex-acquire unreachable-codes-mutex #f)
+        (let loop ()
+          (let ([code (unreachable-codes)])
+            (when code
+              (%code-free (pcre2-code-address code))
+              (loop))))
+        (mutex-release unreachable-codes-mutex))))
 
   (define (flags options table)
     (fold-left
@@ -129,37 +133,42 @@
 
   (define pcre2-compile
     (case-lambda
-      [(pattern) (pcre2-compile pattern (pcre2-options))]
-      [(pattern options)
+      [(pattern) (pcre2-compile pattern (pcre2-options) (pcre2-jit-modes))]
+      [(pattern options) (pcre2-compile pattern options (pcre2-jit-modes))]
+      [(pattern options jit-modes)
+       (define who 'pcre2-compile)
        (unless (string? pattern)
-         (assertion-violationf 'pcre2-compile "~s is not a string" pattern))
-       (check-options 'pcre2-compile options all-options)
+         (assertion-violationf who "~s is not a string" pattern))
+       (check-options who options all-options)
+       (check-options who jit-modes all-jit-modes)
        (free-unreachable-codes!)
-       (let* ([bytes (string->utf8 pattern)]
-              [error-code (make-bytevector 4)]
-              [error-offset (make-bytevector 8)]
-              [address (%compile bytes (bytevector-length bytes) (flags options option-flags)
-                         error-code error-offset 0)])
-         (when (eqv? address 0)
-           (raise-pcre2-error 'pcre2-compile (bytevector-s32-native-ref error-code 0)
-             (byte-offset->index bytes (bytevector-u64-native-ref error-offset 0))
-             pattern))
-         (let ([code (make-pcre2-code pattern address (enum-set-member? 'utf options)
-                       (pattern-info address PCRE2_INFO_CAPTURECOUNT)
-                       (pattern-info address PCRE2_INFO_MAXLOOKBEHIND)
-                       (pcre2-jit-modes))])
-           (unreachable-codes code)
+       (let ([bytes (string->utf8 pattern)]
+             [error-code (make-bytevector 4)]
+             [error-offset (make-bytevector 8)])
+         ;; An interrupt handler that escaped between the compile and the
+         ;; guardian would leak the code.
+         (let ([code (with-interrupts-disabled
+                       (let ([address (%compile bytes (bytevector-length bytes)
+                                        (flags options option-flags) error-code error-offset 0)])
+                         (and (not (eqv? address 0))
+                              (let ([code (make-pcre2-code pattern address
+                                            (not (fx= 0 (fxand PCRE2_UTF
+                                                          (pattern-info address PCRE2_INFO_ALLOPTIONS))))
+                                            (pattern-info address PCRE2_INFO_CAPTURECOUNT)
+                                            (pattern-info address PCRE2_INFO_MAXLOOKBEHIND)
+                                            jit-modes)])
+                                (unreachable-codes code)
+                                code))))])
+           (unless code
+             (raise-pcre2-error who (bytevector-s32-native-ref error-code 0)
+               (byte-offset->index bytes (bytevector-u64-native-ref error-offset 0))
+               pattern))
+           (unless (null? (enum-set->list jit-modes))
+             (let ([rc (%jit-compile (pcre2-code-address code) (flags jit-modes jit-mode-flags))])
+               (keep-live code)
+               (unless (fx= rc 0)
+                 (raise-pcre2-error who rc #f pattern))))
            code))]))
-
-  (define (pcre2-jit! code modes)
-    (unless (pcre2-code? code)
-      (assertion-violationf 'pcre2-jit! "~s is not a PCRE2 code" code))
-    (check-options 'pcre2-jit! modes all-jit-modes)
-    (let ([rc (%jit-compile (pcre2-code-address code) (flags modes jit-mode-flags))])
-      (keep-live code)
-      (unless (fx= rc 0)
-        (raise-pcre2-error 'pcre2-jit! rc #f (pcre2-code-pattern code)))
-      (pcre2-code-jit-modes-set! code (enum-set-union (pcre2-code-jit-modes code) modes))))
 
   (define-record-type pcre2-found (nongenerative) (sealed #t)
     (fields offsets))
@@ -190,6 +199,13 @@
     (unless (and (fixnum? value) (fx<= low value high))
       (assertion-violationf who "~a ~s is not between ~s and ~s" name value low high)))
 
+  ;; Unchecked, PCRE2's behaviour for a subject that starts or ends inside a
+  ;; character, or an offset inside one, is undefined.
+  (define (check-boundary who name subject position)
+    (when (and (fx< position (bytevector-length subject))
+               (fx= (fxand (bytevector-u8-ref subject position) #xc0) #x80))
+      (assertion-violationf who "~a ~s is inside a UTF-8 character" name position)))
+
   ;; PCRE2_UNSET, read signed, is -1.
   (define (read-offsets md groups used start)
     (let ([raw (make-bytevector (fx* 16 used))] [offsets (make-vector (fx* 2 groups) #f)])
@@ -198,6 +214,27 @@
         (let ([offset (bytevector-s64-native-ref raw (fx* 8 i))])
           (unless (fx= offset -1)
             (vector-set! offsets i (fx+ start offset)))))))
+
+  (define (match-once code subject start end offset groups match-flags)
+    ;; An interrupt handler that escaped between these steps would leave the
+    ;; subject locked or the match data never freed.
+    (with-interrupts-disabled
+      (let ([md (%match-data-create groups 0)])
+        (if (eqv? md 0)
+            (values #f #f)
+            (begin
+              (lock-object subject)
+              (let ([rc (%match (pcre2-code-address code)
+                                (+ (object->reference-address subject) start)
+                                (fx- end start) (fx- offset start)
+                                match-flags md 0)])
+                (unlock-object subject)
+                (let ([offsets (cond
+                                 [(fx> rc 0) (read-offsets md groups rc start)]
+                                 [(fx= rc PCRE2_ERROR_PARTIAL) (read-offsets md 1 1 start)]
+                                 [else #f])])
+                  (%match-data-free md)
+                  (values rc offsets))))))))
 
   (define pcre2-match
     (case-lambda
@@ -213,45 +250,31 @@
        (check-position who "end" end start (bytevector-length subject))
        (check-position who "offset" offset start end)
        (check-options who options all-match-options)
-       ;; JIT's own entry skips PCRE2's checks: it ignores anchored, and reads
-       ;; a subject unchecked for UTF, so those take pcre2_match.
-       (let* ([groups (fx+ (pcre2-code-group-count code) 1)]
-              [partial-hard? (enum-set-member? 'partial-hard options)]
-              [anchored? (enum-set-member? 'anchored options)]
-              [no-utf-check? (enum-set-member? 'no-utf-check options)]
-              [jit-modes (pcre2-code-jit-modes code)]
-              [jit? (and (or (enum-set-member? 'complete jit-modes)
-                             (enum-set-member? 'partial-hard jit-modes))
-                         (not anchored?)
-                         (or no-utf-check? (not (pcre2-code-utf? code))))]
-              [match-flags (logor (if partial-hard? PCRE2_PARTIAL_HARD 0)
-                                  (if anchored? PCRE2_ANCHORED 0)
-                                  (if no-utf-check? PCRE2_NO_UTF_CHECK 0))]
-              [md (%match-data-create groups 0)])
-         (when (eqv? md 0)
-           (raise (condition (make-error) (make-who-condition who)
-                    (make-message-condition "PCRE2 could not allocate match data"))))
-         ;; An interrupt handler that escaped between these steps would leave
-         ;; the subject locked and the match data never freed.
-         (let-values ([(rc offsets)
-                       (with-interrupts-disabled
-                         (lock-object subject)
-                         (let ([rc ((if jit? %jit-match %match)
-                                    (pcre2-code-address code)
-                                    (+ (object->reference-address subject) start)
-                                    (fx- end start) (fx- offset start)
-                                    match-flags md 0)])
-                           (unlock-object subject)
-                           (let ([offsets (cond
-                                            [(fx> rc 0) (read-offsets md groups rc start)]
-                                            [(fx= rc PCRE2_ERROR_PARTIAL) (read-offsets md 1 1 start)]
-                                            [else #f])])
-                             (%match-data-free md)
-                             (values rc offsets))))])
-           (keep-live code)
-           (cond
-             [(fx> rc 0) (make-pcre2-found offsets)]
-             [(fx= rc PCRE2_ERROR_NOMATCH) #f]
-             [(fx= rc PCRE2_ERROR_PARTIAL)
-              (make-pcre2-partial (vector-ref offsets 0) (vector-ref offsets 1))]
-             [else (raise-pcre2-error who rc #f (pcre2-code-pattern code))])))])))
+       (let ([no-utf-check? (enum-set-member? 'no-utf-check options)])
+         (when (and no-utf-check? (pcre2-code-utf? code))
+           (check-boundary who "start" subject start)
+           (check-boundary who "end" subject end)
+           (check-boundary who "offset" subject offset))
+         (let ([groups (fx+ (pcre2-code-group-count code) 1)]
+               [match-flags (logor (if (enum-set-member? 'partial-hard options) PCRE2_PARTIAL_HARD 0)
+                                   (if (enum-set-member? 'anchored options) PCRE2_ANCHORED 0)
+                                   (if no-utf-check? PCRE2_NO_UTF_CHECK 0))])
+           (let-values ([(rc offsets)
+                         (let-values ([(rc offsets)
+                                       (match-once code subject start end offset groups match-flags)])
+                           ;; JIT code stops where its stack runs out on matches the
+                           ;; interpreter makes, so JIT never changes an answer.
+                           (if (fx= rc PCRE2_ERROR_JIT_STACKLIMIT)
+                               (match-once code subject start end offset groups
+                                 (logor match-flags PCRE2_NO_JIT))
+                               (values rc offsets)))])
+             (keep-live code)
+             (cond
+               [(not rc)
+                (raise (condition (make-error) (make-who-condition who)
+                         (make-message-condition "PCRE2 could not allocate match data")))]
+               [(fx> rc 0) (make-pcre2-found offsets)]
+               [(fx= rc PCRE2_ERROR_NOMATCH) #f]
+               [(fx= rc PCRE2_ERROR_PARTIAL)
+                (make-pcre2-partial (vector-ref offsets 0) (vector-ref offsets 1))]
+               [else (raise-pcre2-error who rc #f (pcre2-code-pattern code))]))))])))

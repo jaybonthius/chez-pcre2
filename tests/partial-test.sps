@@ -2,8 +2,8 @@
 
 (define hard (pcre2-match-options partial-hard))
 
-;; Only a cut takes partial-hard: at the text's true end an assertion is judged
-;; as at an end.
+;; Only a subject that stops before the text does takes partial-hard: at the
+;; text's true end an assertion is judged as at an end.
 (define (match-to code text end)
   (let ([subject (string->utf8 text)])
     (pcre2-match code subject 0 end 0
@@ -20,7 +20,7 @@
     (check-equal? '(partial 2 5) (span (pcre2-match code (string->utf8 "xxfoo") 0 5 0 hard)))
     (check-equal? #f (span (pcre2-match code (string->utf8 "xxfoo") 0 5 0)))))
 
-(test "partial at a cut, then complete once the text after it is visible"
+(test "partial where the subject stops, then complete once the text after it is visible"
   (let ([code (compile-utf "abcd")])
     (check-equal? '(partial 2 4) (span (match-to code "xxabcd" 4)))
     (check-equal? '(found 2 6) (span (match-to code "xxabcd" 6))))

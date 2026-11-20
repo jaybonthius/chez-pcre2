@@ -30,8 +30,7 @@
     (check-equal? 'pcre2-match (condition-who c))))
 
 (test "JIT code stops at the limits too"
-  (let ([code (compile-utf pathological)] [subject (hopeless-subject)])
-    (pcre2-jit! code (pcre2-jit-modes complete))
+  (let ([code (compile-utf pathological (pcre2-jit-modes complete))] [subject (hopeless-subject)])
     (check-raises pcre2-limit-error?
       (pcre2-match code subject 0 (bytevector-length subject) 0 (pcre2-match-options no-utf-check)))))
 

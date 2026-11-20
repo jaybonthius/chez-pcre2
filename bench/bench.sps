@@ -53,9 +53,16 @@
 (define unchecked-hard (pcre2-match-options partial-hard no-utf-check))
 
 (define (jit-code pattern)
-  (let ([code (pcre2-compile pattern (pcre2-options utf ucp))])
-    (pcre2-jit! code (pcre2-jit-modes complete partial-hard))
-    code))
+  (pcre2-compile pattern (pcre2-options utf ucp) (pcre2-jit-modes complete partial-hard)))
+
+;; Past an empty match a scan steps a whole character, since one byte could
+;; land inside a UTF-8 character.
+(define (next-character subject position)
+  (let loop ([p (fx+ position 1)])
+    (if (and (fx< p (bytevector-length subject))
+             (fx= (fxand (bytevector-u8-ref subject p) #xc0) #x80))
+        (loop (fx+ p 1))
+        p)))
 
 (define (count-matches code subject options)
   (let ([n (bytevector-length subject)])
@@ -63,7 +70,7 @@
       (let ([found (and (fx< at n) (pcre2-match code subject 0 n at options))])
         (if (pcre2-found? found)
             (let ([s (pcre2-found-start found)] [e (pcre2-found-end found)])
-              (loop (if (fx= s e) (fx+ e 1) e) (fx+ k 1)))
+              (loop (if (fx= s e) (next-character subject e) e) (fx+ k 1)))
             k)))))
 
 (define (one-call code subject options)
@@ -102,29 +109,33 @@
   (list code-1 code-10 code-100 code-1 code-100 cjk-1)
   '("zebra-quux" "zebra-quux" "zebra-quux" "\\Bref" "\\Bref" "\\b\\w+-\\w+\\b"))
 
-;; The same calls through pcre2_jit_match bound directly, to show what the
+;; The same calls through PCRE2's two entries bound directly, to show what the
 ;; library's checks, locking and match data cost per call.
 (define raw-compile (foreign-procedure "pcre2_compile_8" (u8* size_t unsigned-32 u8* u8* uptr) uptr))
 (define raw-jit-compile (foreign-procedure "pcre2_jit_compile_8" (uptr unsigned-32) int))
 (define raw-match-data (foreign-procedure "pcre2_match_data_create_from_pattern_8" (uptr uptr) uptr))
 (define raw-jit-match (foreign-procedure __collect_safe "pcre2_jit_match_8" (uptr u8* size_t size_t unsigned-32 uptr uptr) int))
+(define raw-match (foreign-procedure __collect_safe "pcre2_match_8" (uptr u8* size_t size_t unsigned-32 uptr uptr) int))
 (define raw-ovector (foreign-procedure "pcre2_get_ovector_pointer_8" (uptr) uptr))
 
-(define (raw-count pattern subject)
+(define (raw-count match pattern subject)
   (let* ([p (string->utf8 pattern)]
          [code (raw-compile p (bytevector-length p) #x000A0000 (make-bytevector 4) (make-bytevector 8) 0)]
          [_ (raw-jit-compile code 5)]
          [md (raw-match-data code 0)]
          [n (bytevector-length subject)])
     (let loop ([at 0] [k 0])
-      (let ([rc (if (fx>= at n) -1 (raw-jit-match code subject n at #x40000000 md 0))])
+      (let ([rc (if (fx>= at n) -1 (match code subject n at #x40000000 md 0))])
         (if (fx< rc 0)
             k
             (loop (foreign-ref 'size_t (raw-ovector md) 8) (fx+ k 1)))))))
 
 (printf "\nCost of one call, every match of vector-ref in 10 MB of code:\n")
 (let-values ([(k library-ms) (median-ms 5 (lambda () (count-matches (jit-code "vector-ref") code-10 unchecked)))]
-             [(k2 raw-ms) (median-ms 5 (lambda () (raw-count "vector-ref" code-10)))])
+             [(k2 raw-ms) (median-ms 5 (lambda () (raw-count raw-match "vector-ref" code-10)))]
+             [(k3 jit-ms) (median-ms 5 (lambda () (raw-count raw-jit-match "vector-ref" code-10)))])
   (printf "  pcre2-match: ~a for ~a matches, ~a a match\n" (format-ms library-ms) k (format-ms (/ library-ms k)))
+  (printf "  pcre2_match bound directly, collect-safe: ~a for ~a matches, ~a a match\n"
+    (format-ms raw-ms) k2 (format-ms (/ raw-ms k2)))
   (printf "  pcre2_jit_match bound directly, collect-safe: ~a for ~a matches, ~a a match\n"
-    (format-ms raw-ms) k2 (format-ms (/ raw-ms k2))))
+    (format-ms jit-ms) k3 (format-ms (/ jit-ms k3))))
