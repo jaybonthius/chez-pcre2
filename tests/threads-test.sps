@@ -82,7 +82,7 @@
           (set-timer (fx+ 1 (fxmodulo i 97)))
           (pcre2-compile (format "x~ay" i))
           (set-timer 0))
-        (when (fx= (fxmodulo i 2000) 0) (collect))))
+        (when (fx= (fxmodulo i 2000) 0) (collect-rendezvous))))
     (check (> escapes 0))
     (let ([m (make-mutex)] [done (make-condition)] [compiled (box #f)])
       (fork-thread
