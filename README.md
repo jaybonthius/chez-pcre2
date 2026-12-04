@@ -24,7 +24,7 @@ Perl-compatible regular expressions for threaded 64-bit Chez Scheme 10.4.1, on t
 
 ## Building
 
-The library needs threaded 64-bit Chez Scheme 10.4.1 and PCRE2's 8-bit library built with JIT support (BSD licence; tested with 10.42 and later). On Linux it is `libpcre2-8.so.0`, as Debian's and Ubuntu's `libpcre2-8-0` provide; on macOS it is Homebrew's `pcre2`, `libpcre2-8.0.dylib`, found on the loader's own path or in Homebrew's prefix (`/opt/homebrew/lib` or `/usr/local/lib`). When none loads, the error names every path tried. Nothing is compiled but Scheme.
+The library needs threaded 64-bit Chez Scheme 10.4.1 and PCRE2's 8-bit library built with JIT support (BSD licence; tested with 10.42 and later). On Linux it is `libpcre2-8.so.0`, as Debian's and Ubuntu's `libpcre2-8-0` provide; on macOS it is Homebrew's `pcre2`, `libpcre2-8.0.dylib` in Homebrew's prefix (`/opt/homebrew/lib` or `/usr/local/lib`), tried before the bare name, which finds macOS's own PCRE2, built without JIT. When none loads, the error names every path tried. Nothing is compiled but Scheme.
 
 ```sh
 make SCHEME=/path/to/chez-10.4.1/scheme build

@@ -11,12 +11,13 @@
     &pcre2-error pcre2-error? pcre2-error-code pcre2-error-offset pcre2-limit-error?)
   (import (chezscheme) (pcre2 shared-object))
 
-  ;; dlopen on macOS searches /usr/local/lib and /usr/lib for a bare name,
-  ;; which leaves out Homebrew's prefix on Apple silicon.
+  ;; On macOS a bare name finds the system's own PCRE2 first, which has no
+  ;; JIT, and never Homebrew's prefix on Apple silicon; so Homebrew's two
+  ;; prefixes come first and the bare name last.
   (define pcre2-library
     (load-first-shared-object 'pcre2
-      '("libpcre2-8.so.0" "libpcre2-8.0.dylib" "/opt/homebrew/lib/libpcre2-8.0.dylib"
-        "/usr/local/lib/libpcre2-8.0.dylib")))
+      '("libpcre2-8.so.0" "/opt/homebrew/lib/libpcre2-8.0.dylib"
+        "/usr/local/lib/libpcre2-8.0.dylib" "libpcre2-8.0.dylib")))
 
   (define-enumeration pcre2-option (utf ucp caseless multiline) pcre2-options)
   (define-enumeration pcre2-jit-mode (complete partial-hard) pcre2-jit-modes)

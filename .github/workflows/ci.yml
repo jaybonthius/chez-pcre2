@@ -27,5 +27,3 @@ jobs:
       - if: matrix.runner == 'ubuntu-24.04'
         run: make test-asan
         timeout-minutes: 15
-      - if: runner.os == 'macOS'
-        run: ls -l "$(brew --prefix pcre2)/lib"
