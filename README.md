@@ -24,7 +24,7 @@ Perl-compatible regular expressions for threaded 64-bit Chez Scheme 10.4.1, on t
 
 ## Building
 
-The library needs threaded 64-bit Chez Scheme 10.4.1 and the system's PCRE2 8-bit library, `libpcre2-8.so.0` (BSD licence; tested with 10.42, built with JIT support, as Debian's and Ubuntu's `libpcre2-8-0` are). Nothing is compiled but Scheme.
+The library needs threaded 64-bit Chez Scheme 10.4.1 and PCRE2's 8-bit library built with JIT support (BSD licence; tested with 10.42 and later). On Linux it is `libpcre2-8.so.0`, as Debian's and Ubuntu's `libpcre2-8-0` provide; on macOS it is Homebrew's `pcre2`, `libpcre2-8.0.dylib`, found on the loader's own path or in Homebrew's prefix (`/opt/homebrew/lib` or `/usr/local/lib`). When none loads, the error names every path tried. Nothing is compiled but Scheme.
 
 ```sh
 make SCHEME=/path/to/chez-10.4.1/scheme build
@@ -33,7 +33,7 @@ make SCHEME=/path/to/chez-10.4.1/scheme test-asan
 make SCHEME=/path/to/chez-10.4.1/scheme bench
 ```
 
-`CAP` prefixes every build, test and benchmark process, for example `CAP="systemd-run --user --scope -q -p MemoryMax=8G"`. `make test-asan` runs the tests with AddressSanitizer's allocator and checked `memcpy` preloaded. `make bench` generates its own text and times compiling, scans of every match, single searches with complete and hard-partial matching, and the cost of one call against PCRE2's entries bound directly.
+`CAP` prefixes every build, test and benchmark process, for example `CAP="systemd-run --user --scope -q -p MemoryMax=8G"`. `make test-asan` runs the tests with AddressSanitizer's allocator and checked `memcpy` preloaded, on Linux only, since macOS ignores `LD_PRELOAD`. The JIT tests report themselves skipped where PCRE2 cannot compile to JIT code. `make bench` generates its own text and times compiling, scans of every match, single searches with complete and hard-partial matching, and the cost of one call against PCRE2's entries bound directly.
 
 Programs import `(pcre2)` with `--libdirs /path/to/chez-pcre2/src::/path/to/chez-pcre2/build/obj/src`.
 

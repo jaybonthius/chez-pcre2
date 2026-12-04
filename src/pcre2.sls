@@ -9,9 +9,14 @@
     pcre2-partial? pcre2-partial-start pcre2-partial-end
 
     &pcre2-error pcre2-error? pcre2-error-code pcre2-error-offset pcre2-limit-error?)
-  (import (chezscheme))
+  (import (chezscheme) (pcre2 shared-object))
 
-  (define pcre2-library (load-shared-object "libpcre2-8.so.0"))
+  ;; dlopen on macOS searches /usr/local/lib and /usr/lib for a bare name,
+  ;; which leaves out Homebrew's prefix on Apple silicon.
+  (define pcre2-library
+    (load-first-shared-object 'pcre2
+      '("libpcre2-8.so.0" "libpcre2-8.0.dylib" "/opt/homebrew/lib/libpcre2-8.0.dylib"
+        "/usr/local/lib/libpcre2-8.0.dylib")))
 
   (define-enumeration pcre2-option (utf ucp caseless multiline) pcre2-options)
   (define-enumeration pcre2-jit-mode (complete partial-hard) pcre2-jit-modes)

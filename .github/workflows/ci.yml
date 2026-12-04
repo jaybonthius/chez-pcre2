@@ -1,0 +1,31 @@
+name: ci
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-26-intel]
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libpcre2-dev
+      - if: runner.os == 'macOS'
+        run: brew install pcre2
+      - uses: jaybonthius/setup-chez-scheme@v1
+      - run: make build
+      - run: make -k test
+        timeout-minutes: 15
+      - if: matrix.runner == 'ubuntu-24.04'
+        run: make test-asan
+        timeout-minutes: 15
+      - if: runner.os == 'macOS'
+        run: ls -l "$(brew --prefix pcre2)/lib"

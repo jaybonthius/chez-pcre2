@@ -1,5 +1,11 @@
 (import (chezscheme) (pcre2) (check) (support))
 
+;; A PCRE2 built without JIT, or on a system that refuses it executable
+;; memory, raises at a JIT compile.
+(unless (guard (c [(pcre2-error? c) #f]) (pcre2-compile "a" (pcre2-options) (pcre2-jit-modes complete)))
+  (display "skipped, this PCRE2 cannot compile to JIT code\n")
+  (exit 0))
+
 (define both (pcre2-jit-modes complete partial-hard))
 (define hard (pcre2-match-options partial-hard))
 (define unchecked (pcre2-match-options no-utf-check))
