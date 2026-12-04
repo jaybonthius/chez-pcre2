@@ -49,6 +49,7 @@ Programs import `(pcre2)` with `--libdirs /path/to/chez-pcre2/src::/path/to/chez
 | `pcre2-partial?`, `pcre2-partial-start`, `pcre2-partial-end` | under `partial-hard`, a match that reached `end` and could go on with more text |
 | `pcre2-error?`, `pcre2-error-code`, `pcre2-error-offset` | the `&pcre2-error` condition, under `&error`, with who, PCRE2's message and the pattern as irritant; the offset is `#f` for an error while matching |
 | `(pcre2-limit-error? v)` | true for a match stopped by PCRE2's match, depth or heap limit |
+| `(pcre2-unfinished-error? v)` | true for a compile error that more text could mend: the pattern ends inside a class, group, comment, condition, callout, name or escape, or after a backslash, as `(abc`, `[a` and `a\\` do; false for `a)` or `*` |
 
 PCRE2 runs a code's JIT code when it was compiled for the call's mode, and its interpreter otherwise; the answers are the same. A match whose JIT code runs out of JIT's stack is made again by the interpreter.
 

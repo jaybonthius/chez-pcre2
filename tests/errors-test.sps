@@ -34,4 +34,11 @@
     (check-raises pcre2-limit-error?
       (pcre2-match code subject 0 (bytevector-length subject) 0 (pcre2-match-options no-utf-check)))))
 
+(test "an error that more text could mend is told from one it could not"
+  (define (unfinished? pattern)
+    (guard (c [(pcre2-error? c) (pcre2-unfinished-error? c)]) (pcre2-compile pattern) 'compiled))
+  (check-equal? '(#t #t #t #t #t) (map unfinished? '("(abc" "[a" "a\\" "(?#x" "(?<na")))
+  (check-equal? '(#f #f #f) (map unfinished? '("a)" "*" "a{2,1}")))
+  (check-equal? #f (pcre2-unfinished-error? 'x)))
+
 (test-exit)

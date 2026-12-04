@@ -8,7 +8,8 @@
     pcre2-found? pcre2-found-start pcre2-found-end pcre2-found-group
     pcre2-partial? pcre2-partial-start pcre2-partial-end
 
-    &pcre2-error pcre2-error? pcre2-error-code pcre2-error-offset pcre2-limit-error?)
+    &pcre2-error pcre2-error? pcre2-error-code pcre2-error-offset pcre2-limit-error?
+    pcre2-unfinished-error?)
   (import (chezscheme) (pcre2 shared-object))
 
   ;; On macOS a bare name finds the system's own PCRE2 first, which has no
@@ -72,6 +73,16 @@
 
   (define (pcre2-limit-error? v)
     (and (pcre2-error? v) (memv (pcre2-error-code v) limit-codes) #t))
+
+  ;; PCRE2's compile errors for a pattern that ends inside an item: a
+  ;; trailing backslash, a class, group, comment, condition, callout, name,
+  ;; verb argument or escape's digits left open. An offset at the pattern's
+  ;; end does not tell these apart from the rest: PCRE2 10.42 puts an
+  ;; unmatched ")" at the parenthesis, 10.47 and 10.49 after it.
+  (define unfinished-codes '(101 102 106 114 118 124 128 139 142 155 158 162 166 178 198))
+
+  (define (pcre2-unfinished-error? v)
+    (and (pcre2-error? v) (memv (pcre2-error-code v) unfinished-codes) #t))
 
   (define (error-message code)
     (let* ([buffer (make-bytevector 256)] [n (%error-message code buffer 256)])
