@@ -1,10 +1,16 @@
 (import (chezscheme) (pcre2) (check) (support))
 
 ;; A PCRE2 built without JIT, or on a system that refuses it executable
-;; memory, raises at a JIT compile.
+;; memory, raises at a JIT compile. Where a PCRE2 with JIT is installed,
+;; CHEZ_PCRE2_JIT=required makes loading another one a failure.
 (unless (guard (c [(pcre2-error? c) #f]) (pcre2-compile "a" (pcre2-options) (pcre2-jit-modes complete)))
-  (display "skipped, this PCRE2 cannot compile to JIT code\n")
-  (exit 0))
+  (cond
+    [(equal? (getenv "CHEZ_PCRE2_JIT") "required")
+     (display "tests/jit-test.sps: FAIL: the PCRE2 loaded cannot compile to JIT code\n")
+     (exit 1)]
+    [else
+     (display "skipped, this PCRE2 cannot compile to JIT code\n")
+     (exit 0)]))
 
 (define both (pcre2-jit-modes complete partial-hard))
 (define hard (pcre2-match-options partial-hard))

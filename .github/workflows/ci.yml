@@ -14,12 +14,32 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-26-intel]
+    # Every runner has a PCRE2 with JIT, so loading one without it fails.
+    env:
+      CHEZ_PCRE2_JIT: required
     steps:
       - uses: actions/checkout@v7
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libpcre2-dev
-      - if: runner.os == 'macOS'
+      - if: matrix.runner == 'macos-26'
         run: brew install pcre2
+      # Homebrew has no bottles for Intel Macs and sends their users to
+      # MacPorts, so this runner takes PCRE2 from MacPorts. Homebrew's
+      # folders leave /usr/local first, and its links with them, so that
+      # what loads is MacPorts' PCRE2, found from PATH; moving them is
+      # quicker than deleting them.
+      - if: matrix.runner == 'macos-26-intel'
+        run: |
+          away=$(mktemp -d)
+          for d in Homebrew Cellar Caskroom opt var/homebrew; do
+            if [ -e "/usr/local/$d" ]; then sudo mv "/usr/local/$d" "$away/${d//\//-}"; fi
+          done
+          sudo bash -c 'find /usr/local -type l -print0 | while IFS= read -r -d "" l; do [ -e "$l" ] || printf "%s\0" "$l"; done | xargs -0 rm -f'
+          curl -fsSL -o "$RUNNER_TEMP/macports.pkg" https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-26-Tahoe.pkg
+          sudo installer -pkg "$RUNNER_TEMP/macports.pkg" -target /
+          sudo /opt/local/bin/port -N selfupdate
+          sudo /opt/local/bin/port -N install pcre2
+          echo /opt/local/bin >> "$GITHUB_PATH"
       - uses: jaybonthius/setup-chez-scheme@v1
       - run: make build
       - run: make -k test

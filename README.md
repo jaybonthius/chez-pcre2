@@ -24,7 +24,7 @@ Perl-compatible regular expressions for threaded 64-bit Chez Scheme 10.4.1, on t
 
 ## Building
 
-The library needs threaded 64-bit Chez Scheme 10.4.1 and PCRE2's 8-bit library built with JIT support (BSD licence; tested with 10.42 and later). On Linux it is `libpcre2-8.so.0`, as Debian's and Ubuntu's `libpcre2-8-0` provide; on macOS it is Homebrew's `pcre2`, `libpcre2-8.0.dylib` in Homebrew's prefix (`/opt/homebrew/lib` or `/usr/local/lib`), tried before the bare name, which finds macOS's own PCRE2, built without JIT. When none loads, the error names every path tried. Nothing is compiled but Scheme.
+The library needs threaded 64-bit Chez Scheme 10.4.1 and PCRE2's 8-bit library built with JIT support (BSD licence; tested with 10.42 and later). On Linux it is `libpcre2-8.so.0`, as Debian's and Ubuntu's `libpcre2-8-0` provide. On macOS it is `libpcre2-8.0.dylib` from Homebrew's, MacPorts' or Nix's `pcre2`: for each folder on `PATH` named `bin` or `sbin`, the library is looked for in the `lib` folder beside it, in `PATH`'s order, and the bare name is tried last, since it finds macOS's own PCRE2, built without JIT. When none loads, the error names every path tried. Nothing is compiled but Scheme.
 
 ```sh
 make SCHEME=/path/to/chez-10.4.1/scheme build
@@ -33,7 +33,7 @@ make SCHEME=/path/to/chez-10.4.1/scheme test-asan
 make SCHEME=/path/to/chez-10.4.1/scheme bench
 ```
 
-`CAP` prefixes every build, test and benchmark process, for example `CAP="systemd-run --user --scope -q -p MemoryMax=8G"`. `make test-asan` runs the tests with AddressSanitizer's allocator and checked `memcpy` preloaded, on Linux only, since macOS ignores `LD_PRELOAD`. The JIT tests report themselves skipped where PCRE2 cannot compile to JIT code. `make bench` generates its own text and times compiling, scans of every match, single searches with complete and hard-partial matching, and the cost of one call against PCRE2's entries bound directly.
+`CAP` prefixes every build, test and benchmark process, for example `CAP="systemd-run --user --scope -q -p MemoryMax=8G"`. `make test-asan` runs the tests with AddressSanitizer's allocator and checked `memcpy` preloaded, on Linux only, since macOS ignores `LD_PRELOAD`. The JIT tests report themselves skipped where PCRE2 cannot compile to JIT code, and fail there instead with `CHEZ_PCRE2_JIT=required`, as CI sets, since every runner has a PCRE2 with JIT. `make bench` generates its own text and times compiling, scans of every match, single searches with complete and hard-partial matching, and the cost of one call against PCRE2's entries bound directly.
 
 Programs import `(pcre2)` with `--libdirs /path/to/chez-pcre2/src::/path/to/chez-pcre2/build/obj/src`.
 

@@ -12,13 +12,14 @@
     pcre2-unfinished-error?)
   (import (chezscheme) (pcre2 shared-object))
 
-  ;; On macOS a bare name finds the system's own PCRE2 first, which has no
-  ;; JIT, and never Homebrew's prefix on Apple silicon; so Homebrew's two
-  ;; prefixes come first and the bare name last.
+  ;; On macOS a bare name finds the system's own PCRE2, which has no JIT,
+  ;; and no package manager's; so the package managers' libraries come
+  ;; first and the bare name last.
   (define pcre2-library
     (load-first-shared-object 'pcre2
-      '("libpcre2-8.so.0" "/opt/homebrew/lib/libpcre2-8.0.dylib"
-        "/usr/local/lib/libpcre2-8.0.dylib" "libpcre2-8.0.dylib")))
+      (append '("libpcre2-8.so.0")
+              (filter file-exists? (path-library-files (or (getenv "PATH") "") "libpcre2-8.0.dylib"))
+              '("libpcre2-8.0.dylib"))))
 
   (define-enumeration pcre2-option (utf ucp caseless multiline) pcre2-options)
   (define-enumeration pcre2-jit-mode (complete partial-hard) pcre2-jit-modes)
