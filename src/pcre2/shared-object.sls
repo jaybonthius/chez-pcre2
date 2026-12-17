@@ -42,10 +42,11 @@
                             (substring entry 0 (fx- n m)))))
                    '("/bin" "/sbin")))))
 
-  ;; Homebrew, MacPorts and Nix each put a folder of programs on a user's
-  ;; PATH and the libraries in the lib folder beside it, so PATH names
-  ;; them, in the user's order, as CMake's find_package reads it; a fixed
-  ;; list of their prefixes misses the next one.
+  ;; Homebrew, MacPorts and a Nix profile holding a library's output each
+  ;; put a folder of programs on a user's PATH and the libraries in the lib
+  ;; folder beside it, so PATH names them, in the user's order, as CMake's
+  ;; find_package reads it; a fixed list of their prefixes misses the next
+  ;; one.
   (define (path-library-files search-path file)
     (let loop ([entries (split-search-path search-path)] [files '()])
       (if (null? entries)

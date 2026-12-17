@@ -44,6 +44,12 @@ jobs:
       - run: make build
       - run: make -k test
         timeout-minutes: 15
+      # macOS's own PCRE2, without JIT, loads by path from /usr/lib, so a
+      # PATH that names /usr/bin first must still load the package
+      # manager's.
+      - if: runner.os == 'macOS'
+        run: PATH="/usr/bin:$PATH" make run/tests/jit-test.sps
+        timeout-minutes: 15
       - if: matrix.runner == 'ubuntu-24.04'
         run: make test-asan
         timeout-minutes: 15

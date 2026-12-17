@@ -18,6 +18,9 @@
   (define pcre2-library
     (load-first-shared-object 'pcre2
       (append '("libpcre2-8.so.0")
+              ;; macOS's own libraries are not files, yet load by path from
+              ;; dyld's cache, so a candidate is tried only when it is a
+              ;; file; otherwise /usr/bin early on PATH would load macOS's.
               (filter file-exists? (path-library-files (or (getenv "PATH") "") "libpcre2-8.0.dylib"))
               '("libpcre2-8.0.dylib"))))
 

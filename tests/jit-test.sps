@@ -1,8 +1,8 @@
 (import (chezscheme) (pcre2) (check) (support))
 
 ;; A PCRE2 built without JIT, or on a system that refuses it executable
-;; memory, raises at a JIT compile. Where a PCRE2 with JIT is installed,
-;; CHEZ_PCRE2_JIT=required makes loading another one a failure.
+;; memory, raises at a JIT compile. A skip would hide a loader that chose a
+;; PCRE2 without JIT where one with JIT is installed, so CI requires one.
 (unless (guard (c [(pcre2-error? c) #f]) (pcre2-compile "a" (pcre2-options) (pcre2-jit-modes complete)))
   (cond
     [(equal? (getenv "CHEZ_PCRE2_JIT") "required")
